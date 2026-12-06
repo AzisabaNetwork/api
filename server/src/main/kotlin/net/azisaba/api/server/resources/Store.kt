@@ -29,6 +29,7 @@ class Store {
                     "tags" to it.tags,
                     "hidden" to it.hidden,
                     "price_id" to it.priceId,
+                    "once" to it.once,
                 )
             } to
                     AzisabaAPI.SaraProduct.all().filter { !it.hidden }.map {
@@ -56,7 +57,7 @@ class Store {
         }
 
         fun hasGamingSara(name: String): Boolean {
-            val uuid = SpicyAzisaBan.Players.getIdByUsername(name) ?: UUID(0, 0)
+            val uuid = SpicyAzisaBan.Players.getIdByUsername(name) ?: return false
             return transaction(DatabaseManager.luckPerms) {
                 val groups = LuckPerms.UserPermissions.getGroupsForPlayer(uuid).map {
                     it.permission.substringAfter("group.").substringAfter("hide")
@@ -65,6 +66,14 @@ class Store {
                 return@transaction groups.any { it == "gamingsara" || it == "changegamingsara" }
             }
         }
+
+        fun getPurchasedItems(name: String): Set<Long> {
+            val playerId = SpicyAzisaBan.Players.getIdByUsername(name) ?: return emptySet()
+            return getPurchasedItems(playerId)
+        }
+
+        fun getPurchasedItems(playerId: UUID): Set<Long> =
+            LuckPerms.UserPermissions.getPurchasedProductIds(playerId)
     }
 
     @Serializable
@@ -93,6 +102,18 @@ class Store {
     ): RequestHandler() {
         override suspend fun RoutingContext.handleRequest() {
             call.respondJson(mapOf("highest_sara" to getHighestSara(name), "gaming_sara" to hasGamingSara(name)))
+        }
+    }
+
+    @Serializable
+    @Resource("players/{name}/purchased_items")
+    data class PurchasedItems(
+        @Suppress("unused")
+        val parent: Store,
+        val name: String,
+    ): RequestHandler() {
+        override suspend fun RoutingContext.handleRequest() {
+            return call.respondJson(mapOf("purchased_items" to getPurchasedItems(name)))
         }
     }
 }

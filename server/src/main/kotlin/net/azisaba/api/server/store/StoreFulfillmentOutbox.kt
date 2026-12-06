@@ -1,7 +1,5 @@
 package net.azisaba.api.server.store
 
-import kotlinx.serialization.decodeFromString
-import kotlinx.serialization.encodeToString
 import net.azisaba.api.Logger
 import net.azisaba.api.data.PurchaseAnnouncementV2
 import net.azisaba.api.data.StorePurchaseItemV2
@@ -9,6 +7,8 @@ import net.azisaba.api.server.DatabaseManager
 import net.azisaba.api.server.RedisManager
 import net.azisaba.api.server.ServerConfig
 import net.azisaba.api.server.schemas.AzisabaAPI
+import net.azisaba.api.server.schemas.LuckPerms
+import net.azisaba.api.server.schemas.SpicyAzisaBan
 import net.azisaba.api.server.util.Util
 import net.azisaba.api.util.JSON
 import org.jetbrains.exposed.v1.core.ResultRow
@@ -19,7 +19,7 @@ import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.update
 import java.security.MessageDigest
-import java.util.UUID
+import java.util.*
 
 object StoreFulfillmentOutbox {
     enum class AcceptResult { ACCEPTED, DUPLICATE, CONFLICT }
@@ -74,6 +74,12 @@ object StoreFulfillmentOutbox {
 
     private fun publish(fulfillment: StoreFulfillmentRequest) {
         val uuid = UUID.fromString(fulfillment.playerUuid)
+        val playerName = try {
+            SpicyAzisaBan.Players.getUsernameById(uuid)
+        } catch (e: Exception) {
+            Logger.currentLogger.error("Failed to get player name for UUID $uuid", e)
+            null
+        }
         RedisManager.pool.resource.use { jedis ->
             fulfillment.products.forEach { product ->
                 val message = StorePurchaseItemV2(
@@ -99,6 +105,16 @@ object StoreFulfillmentOutbox {
         }
         val email = fulfillment.customerEmail ?: "(email unavailable)"
         val payment = fulfillment.paymentIntentId ?: "(payment intent unavailable)"
+        val failedNodes = mutableListOf<String>()
+        fulfillment.products.filter { it.id != null }.forEach { product ->
+            val node = "azisaba.store.${product.id}"
+            try {
+                LuckPerms.UserPermissions.setPermission(uuid, node, true)
+            } catch (e: Exception) {
+                Logger.currentLogger.error("Failed to set permission node $node for $uuid", e)
+                failedNodes.add(node)
+            }
+        }
         Util.sendDiscordWebhookAsync(
             ServerConfig.instance.store.discordNotifyUrl,
             null,
@@ -106,8 +122,9 @@ object StoreFulfillmentOutbox {
                 `$email` が ${fulfillment.amountTotal} ${fulfillment.currency.uppercase()} の支払いを完了しました。
                 Checkout Session ID: `${fulfillment.sessionId}`
                 Payment Intent ID: [`$payment`](https://dashboard.stripe.com/payments/$payment)
-                プレイヤーUUID: $uuid
+                プレイヤー: $playerName ($uuid)
                 Order ID: `${fulfillment.orderId}`
+                失敗した権限ノード: ${failedNodes.joinToString(", ") { "`$it`" }}
             """.trimIndent(),
         )
     }

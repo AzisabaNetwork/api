@@ -163,6 +163,63 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+  /store/products:
+    get:
+      summary: List visible store products
+      responses:
+        '200':
+          description: Visible store products grouped by kind
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [products, sara_products]
+                properties:
+                  products:
+                    type: array
+                    items:
+                      allOf:
+                        - $ref: '#/components/schemas/StoreProduct'
+                        - type: object
+                          required: [tags, price_id, once]
+                          properties:
+                            tags:
+                              type: string
+                            price_id:
+                              type: string
+                            once:
+                              type: boolean
+                              description: Whether past purchases make this product ineligible for another checkout.
+                  sara_products:
+                    type: array
+                    items:
+                      allOf:
+                        - $ref: '#/components/schemas/StoreProduct'
+                        - type: object
+                          required: [product_id]
+                          properties:
+                            product_id:
+                              type: string
+  /store/players/{name}/purchased_items:
+    get:
+      summary: List a player's recorded purchased product IDs
+      parameters:
+        - $ref: '#/components/parameters/PlayerName'
+      responses:
+        '200':
+          description: Recorded product IDs, or an empty list if the player is unknown
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [purchased_items]
+                properties:
+                  purchased_items:
+                    type: array
+                    uniqueItems: true
+                    items:
+                      type: integer
+                      format: int64
 components:
   securitySchemes:
     bearerAuth:
@@ -207,6 +264,24 @@ components:
           example:
             error: invalid_stored_player_data
   schemas:
+    StoreProduct:
+      type: object
+      required: [id, name, description, price, image_url, hidden]
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        description:
+          type: string
+        price:
+          type: integer
+          format: int32
+        image_url:
+          type: string
+        hidden:
+          type: boolean
     Error:
       type: object
       required: [error]

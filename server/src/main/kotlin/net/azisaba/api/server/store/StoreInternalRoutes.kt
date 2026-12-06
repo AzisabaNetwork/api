@@ -2,7 +2,6 @@ package net.azisaba.api.server.store
 
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
-import io.ktor.server.application.call
 import io.ktor.server.request.header
 import io.ktor.server.request.receiveText
 import io.ktor.server.response.respondText
@@ -10,7 +9,6 @@ import io.ktor.server.routing.Route
 import io.ktor.server.routing.post
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.decodeFromString
 import net.azisaba.api.data.IProduct
 import net.azisaba.api.data.Product
 import net.azisaba.api.data.SaraProduct
@@ -21,14 +19,15 @@ import net.azisaba.api.server.resources.respondJson
 import net.azisaba.api.server.schemas.AzisabaAPI
 import net.azisaba.api.server.schemas.SpicyAzisaBan
 import net.azisaba.api.server.storage.PersistentDataStore
+import net.azisaba.api.server.util.RateLimiterOnce
 import net.azisaba.api.util.JSON
 import org.jetbrains.exposed.v1.core.less
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.insertIgnore
-import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
+import java.time.Duration
 import java.util.UUID
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
@@ -104,11 +103,14 @@ private data class LegacyFulfillmentRequest(
 )
 
 fun Route.registerStoreInternalRoutes() {
+    val rateLimiterOnce = RateLimiterOnce<UUID>(Duration.ofMinutes(2))
+
     post("/internal/store/checkout/prepare") {
         val body = call.receiveText()
         if (!StoreRequestAuthenticator.verify(call.request, body, "/internal/store/checkout/prepare")) {
             return@post call.respondJson(mapOf("error" to "unauthorized"), status = HttpStatusCode.Unauthorized)
         }
+        // Validate products
         val request = runCatching { JSON.decodeFromString<PrepareCheckoutRequest>(body) }.getOrNull()
             ?: return@post call.respondJson(mapOf("error" to "invalid_request"), status = HttpStatusCode.BadRequest)
         if (request.products.isEmpty() && request.saraProducts.isEmpty()) {
@@ -136,6 +138,20 @@ fun Route.registerStoreInternalRoutes() {
         if (saraProducts.size != request.saraProducts.size || (sara != null && (sara["price"] as Int) <= highestSara)) {
             return@post call.respondJson(mapOf("error" to "invalid_sara"), status = HttpStatusCode.BadRequest)
         }
+        val onceProducts = products.filter { it["once"] as Boolean }
+        if (onceProducts.isNotEmpty()) {
+            val onceProductIds = onceProducts.map { it["id"] as Long }
+            val purchasedProductIds = Store.getPurchasedItems(uuid)
+            if (onceProductIds.toSet().size != onceProductIds.size ||
+                onceProductIds.any { it in purchasedProductIds }) {
+                return@post call.respondJson(mapOf("error" to "invalid_products"), status = HttpStatusCode.BadRequest)
+            }
+        }
+        if (!rateLimiterOnce.tryAccess(uuid)) {
+            return@post call.respondJson(mapOf("error" to "rate_limited"), status = HttpStatusCode.TooManyRequests)
+        }
+
+        // Build items
         val lineItems = products.groupingBy { it["price_id"] as String }.eachCount().map { (priceId, quantity) ->
             PreparedLineItem(kind = "price", priceId = priceId, quantity = quantity)
         }.toMutableList()

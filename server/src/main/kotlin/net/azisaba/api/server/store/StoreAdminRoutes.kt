@@ -41,6 +41,7 @@ private data class StoreAdminCreateRequest(
     val tags: String? = null,
     @SerialName("stripe_id") val stripeId: String,
     val hidden: Boolean = true,
+    val once: Boolean? = null,
 )
 
 @Serializable
@@ -55,6 +56,7 @@ private data class StoreAdminUpdateRequest(
     val tags: String? = null,
     @SerialName("stripe_id") val stripeId: String? = null,
     val hidden: Boolean? = null,
+    val once: Boolean? = null,
 )
 
 @Serializable
@@ -76,6 +78,7 @@ data class StoreAdminProduct(
     val hidden: Boolean,
     val tags: String? = null,
     @SerialName("stripe_id") val stripeId: String,
+    val once: Boolean? = null,
 )
 
 @Serializable
@@ -130,6 +133,7 @@ fun Route.registerStoreAdminRoutes() {
                     tags = requireNotNull(request.tags).trim()
                     hidden = request.hidden
                     priceId = request.stripeId.trim()
+                    once = request.once ?: false
                 })
                 SARA_KIND -> saraSnapshot(AzisabaAPI.SaraProduct.new {
                     name = request.name.trim()
@@ -172,6 +176,7 @@ fun Route.registerStoreAdminRoutes() {
                     request.imageUrl?.let { product.imageUrl = it.trim() }
                     request.tags?.let { product.tags = it.trim() }
                     request.stripeId?.let { product.priceId = it.trim() }
+                    request.once?.let { product.once = it }
                     request.hidden?.let { product.hidden = it }
                     productSnapshot(product).also {
                         audit(request.actorUserId, "update", it.kind, it.id, before, it)
@@ -239,12 +244,13 @@ private fun StoreAdminCreateRequest.validationError(): String? {
     if (stripeId.isBlank() || stripeId.length > 128) return "invalid_stripe_id"
     if (kind == PRODUCT_KIND && (tags == null || tags.length > 1000)) return "invalid_tags"
     if (kind == SARA_KIND && tags != null) return "invalid_tags"
+    if (kind == SARA_KIND && once != null) return "invalid_once"
     return null
 }
 
 private fun StoreAdminUpdateRequest.validationError(): String? {
     if (!actorUserId.matches(Regex("^[0-9]{5,32}$")) || kind !in setOf(PRODUCT_KIND, SARA_KIND) || id <= 0) return "invalid_request"
-    if (listOf(name, description, imageUrl, tags, stripeId, hidden, price).all { it == null }) return "no_changes"
+    if (listOf(name, description, imageUrl, tags, stripeId, hidden, price, once).all { it == null }) return "no_changes"
     if (name != null && (name.isBlank() || name.length > 128)) return "invalid_name"
     if (description != null && description.isBlank()) return "invalid_description"
     if (price != null && price < 0) return "invalid_price"
@@ -252,6 +258,7 @@ private fun StoreAdminUpdateRequest.validationError(): String? {
     if (stripeId != null && (stripeId.isBlank() || stripeId.length > 128)) return "invalid_stripe_id"
     if (kind == SARA_KIND && tags != null) return "invalid_tags"
     if (tags != null && tags.length > 1000) return "invalid_tags"
+    if (kind == SARA_KIND && once != null) return "invalid_once"
     return null
 }
 
@@ -265,6 +272,7 @@ private fun productSnapshot(product: AzisabaAPI.Product) = StoreAdminProduct(
     hidden = product.hidden,
     tags = product.tags,
     stripeId = product.priceId,
+    once = product.once,
 )
 
 private fun saraSnapshot(product: AzisabaAPI.SaraProduct) = StoreAdminProduct(

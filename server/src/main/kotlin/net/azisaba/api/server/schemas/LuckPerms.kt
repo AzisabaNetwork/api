@@ -13,6 +13,8 @@ import org.jetbrains.exposed.v1.dao.Entity
 import org.jetbrains.exposed.v1.dao.EntityClass
 import org.jetbrains.exposed.v1.dao.IntEntity
 import org.jetbrains.exposed.v1.dao.IntEntityClass
+import org.jetbrains.exposed.v1.jdbc.deleteWhere
+import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import java.util.UUID
 
@@ -42,7 +44,7 @@ object LuckPerms {
         val value = bool("value")
         val server = varchar("server", 36)
         val world = varchar("world", 36)
-        val expiry = integer("expiry")
+        val expiry = long("expiry")
         val contexts = varchar("contexts", 200)
     }
 
@@ -71,6 +73,40 @@ object LuckPerms {
             val getPermissions = Util.memoize<UUID, List<UserPermissions>>(1000 * 60) {
                 transaction(DatabaseManager.luckPerms) {
                     UserPermissions.find { UserPermissionsTable.uuid eq it.toString() }.toList()
+                }
+            }
+
+            fun getPurchasedProductIds(uuid: UUID): Set<Long> = transaction(DatabaseManager.luckPerms) {
+                val prefix = "azisaba.store."
+                UserPermissions.find {
+                    (UserPermissionsTable.uuid eq uuid.toString()) and
+                            (UserPermissionsTable.permission like "$prefix%") and
+                            (UserPermissionsTable.value eq true) and
+                            (UserPermissionsTable.server eq "global") and
+                            (UserPermissionsTable.world eq "global") and
+                            (UserPermissionsTable.contexts eq "{}") and
+                            (UserPermissionsTable.expiry eq 0L)
+                }.mapNotNull { it.permission.substringAfter(prefix).toLongOrNull() }.toSet()
+            }
+
+            fun setPermission(uuid: UUID, node: String, value: Boolean, server: String = "global", world: String = "global", expiry: Long = 0, contexts: String = "{}") {
+                transaction(DatabaseManager.luckPerms) {
+                    UserPermissionsTable.deleteWhere {
+                        UserPermissionsTable.uuid eq uuid.toString() and
+                                (UserPermissionsTable.permission eq node) and
+                                (UserPermissionsTable.server eq server) and
+                                (UserPermissionsTable.world eq world) and
+                                (UserPermissionsTable.contexts eq contexts)
+                    }
+                    UserPermissionsTable.insert {
+                        it[UserPermissionsTable.uuid] = uuid.toString()
+                        it[UserPermissionsTable.permission] = node
+                        it[UserPermissionsTable.value] = value
+                        it[UserPermissionsTable.server] = server
+                        it[UserPermissionsTable.world] = world
+                        it[UserPermissionsTable.expiry] = expiry
+                        it[UserPermissionsTable.contexts] = contexts
+                    }
                 }
             }
         }

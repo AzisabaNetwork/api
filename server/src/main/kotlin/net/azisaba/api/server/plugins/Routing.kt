@@ -34,6 +34,7 @@ fun Application.configureRouting() {
 
         get<net.azisaba.api.server.resources.Store.Products>() // /store/products
         get<net.azisaba.api.server.resources.Store.HighestSara>() // /store/players/{name}/highest_sara
+        get<net.azisaba.api.server.resources.Store.PurchasedItems>() // /store/players/{name}/purchased_items
         registerStoreInternalRoutes()
         registerStoreAdminRoutes()
         get<net.azisaba.api.server.resources.interchat.RouteImage>()

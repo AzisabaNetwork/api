@@ -44,6 +44,7 @@ object AzisabaAPI {
         val tags = varchar("tags", 1000)
         val hidden = bool("hidden")
         val priceId = varchar("price_id", 128)
+        val once = bool("once").default(false)
     }
 
     class Product(id: EntityID<Long>) : LongEntity(id) {
@@ -56,6 +57,7 @@ object AzisabaAPI {
         var tags by ProductsTable.tags
         var hidden by ProductsTable.hidden
         var priceId by ProductsTable.priceId
+        var once by ProductsTable.once
     }
 
     object SaraProductsTable : LongIdTable("sara_products") {
