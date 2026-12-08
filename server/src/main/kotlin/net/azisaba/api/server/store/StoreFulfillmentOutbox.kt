@@ -24,31 +24,36 @@ import java.util.*
 object StoreFulfillmentOutbox {
     enum class AcceptResult { ACCEPTED, DUPLICATE, CONFLICT }
 
-    fun accept(fulfillment: StoreFulfillmentRequest, payload: String): AcceptResult {
+    fun accept(fulfillment: StoreFulfillmentRequest): AcceptResult {
+        val payload = JSON.encodeToString(StoreFulfillmentRequest.serializer(), fulfillment)
         val hash = MessageDigest.getInstance("SHA-256").digest(payload.toByteArray()).toHex()
+        val table = AzisabaAPI.StoreFulfillmentsTable
         return transaction(DatabaseManager.azisabaApi) {
-            val existing = AzisabaAPI.StoreFulfillmentsTable
-                .selectAll().where { AzisabaAPI.StoreFulfillmentsTable.orderId eq fulfillment.orderId }
-                .singleOrNull()
-            if (existing != null) {
-                return@transaction if (existing[AzisabaAPI.StoreFulfillmentsTable.payloadHash] == hash) {
-                    AcceptResult.DUPLICATE
-                } else {
-                    AcceptResult.CONFLICT
-                }
-            }
             val now = System.currentTimeMillis() / 1000
-            AzisabaAPI.StoreFulfillmentsTable.insertIgnore {
-                it[AzisabaAPI.StoreFulfillmentsTable.orderId] = fulfillment.orderId
-                it[AzisabaAPI.StoreFulfillmentsTable.payloadHash] = hash
-                it[AzisabaAPI.StoreFulfillmentsTable.payload] = payload
-                it[AzisabaAPI.StoreFulfillmentsTable.status] = "pending"
-                it[AzisabaAPI.StoreFulfillmentsTable.createdAt] = now
-                it[AzisabaAPI.StoreFulfillmentsTable.updatedAt] = now
+            val inserted = table.insertIgnore {
+                it[table.orderId] = fulfillment.orderId
+                it[table.payloadHash] = hash
+                it[table.payload] = payload
+                it[table.status] = "pending"
+                it[table.createdAt] = now
+                it[table.updatedAt] = now
             }
-            AcceptResult.ACCEPTED
+            if (inserted.insertedCount == 1) return@transaction AcceptResult.ACCEPTED
+
+            val existing = table.selectAll().where { table.orderId eq fulfillment.orderId }.single()
+            if (existing[table.payloadHash] == hash ||
+                matchesStoredFulfillment(existing[table.payload], fulfillment)
+            ) {
+                AcceptResult.DUPLICATE
+            } else {
+                AcceptResult.CONFLICT
+            }
         }
     }
+
+    // Older rows were hashed from the original JSON, which can contain extra fields.
+    internal fun matchesStoredFulfillment(payload: String, fulfillment: StoreFulfillmentRequest): Boolean =
+        runCatching { JSON.decodeFromString<StoreFulfillmentRequest>(payload) }.getOrNull() == fulfillment
 
     fun dispatchPending() {
         val pending = transaction(DatabaseManager.azisabaApi) {
@@ -103,7 +108,6 @@ object StoreFulfillmentOutbox {
                 JSON.encodeToString(PurchaseAnnouncementV2.serializer(), announcement),
             )
         }
-        val email = fulfillment.customerEmail ?: "(email unavailable)"
         val payment = fulfillment.paymentIntentId ?: "(payment intent unavailable)"
         val failedNodes = mutableListOf<String>()
         fulfillment.products.filter { it.id != null }.forEach { product ->
@@ -119,10 +123,10 @@ object StoreFulfillmentOutbox {
             ServerConfig.instance.store.discordNotifyUrl,
             null,
             """
-                `$email` が ${fulfillment.amountTotal} ${fulfillment.currency.uppercase()} の支払いを完了しました。
+                ${playerName ?: uuid} が ${fulfillment.amountTotal} ${fulfillment.currency.uppercase()} の支払いを完了しました。
                 Checkout Session ID: `${fulfillment.sessionId}`
                 Payment Intent ID: [`$payment`](https://dashboard.stripe.com/payments/$payment)
-                プレイヤー: $playerName ($uuid)
+                プレイヤーUUID: $uuid
                 Order ID: `${fulfillment.orderId}`
                 失敗した権限ノード: ${failedNodes.joinToString(", ") { "`$it`" }}
             """.trimIndent(),

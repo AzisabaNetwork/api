@@ -88,7 +88,6 @@ data class StoreFulfillmentRequest(
     val currency: String,
     val mode: String,
     val products: List<FulfillmentProduct>,
-    @SerialName("customer_email") val customerEmail: String? = null,
     @SerialName("payment_intent_id") val paymentIntentId: String? = null,
 )
 
@@ -98,7 +97,6 @@ private data class LegacyFulfillmentRequest(
     @SerialName("session_id") val sessionId: String,
     @SerialName("amount_total") val amountTotal: Long,
     val currency: String,
-    @SerialName("customer_email") val customerEmail: String? = null,
     @SerialName("payment_intent_id") val paymentIntentId: String? = null,
 )
 
@@ -184,7 +182,7 @@ fun Route.registerStoreInternalRoutes() {
         if (runCatching { UUID.fromString(fulfillment.playerUuid) }.isFailure || fulfillment.products.isEmpty()) {
             return@post call.respondJson(mapOf("error" to "invalid_fulfillment"), status = HttpStatusCode.BadRequest)
         }
-        when (StoreFulfillmentOutbox.accept(fulfillment, body)) {
+        when (StoreFulfillmentOutbox.accept(fulfillment)) {
             StoreFulfillmentOutbox.AcceptResult.ACCEPTED,
             StoreFulfillmentOutbox.AcceptResult.DUPLICATE -> call.respondJson(mapOf("status" to "accepted"))
             StoreFulfillmentOutbox.AcceptResult.CONFLICT ->
@@ -216,11 +214,9 @@ fun Route.registerStoreInternalRoutes() {
                     is SaraProduct -> FulfillmentProduct("sara", "legacy-${legacy.sessionId}-$index", amount = product.amount)
                 }
             },
-            customerEmail = legacy.customerEmail,
             paymentIntentId = legacy.paymentIntentId,
         )
-        val payload = JSON.encodeToString(StoreFulfillmentRequest.serializer(), fulfillment)
-        when (StoreFulfillmentOutbox.accept(fulfillment, payload)) {
+        when (StoreFulfillmentOutbox.accept(fulfillment)) {
             StoreFulfillmentOutbox.AcceptResult.CONFLICT ->
                 call.respondJson(mapOf("error" to "order_conflict"), status = HttpStatusCode.Conflict)
             else -> call.respondJson(mapOf("status" to "accepted"))
